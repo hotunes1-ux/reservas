@@ -56,6 +56,9 @@ def parse_reserva(texto: str) -> dict | None:
     Extrae los campos de una reserva en el formato especificado.
     Devuelve un dict con los datos o None si el texto no parece una reserva.
     """
+    # Eliminar asteriscos de formato Markdown de Telegram (*texto* o **texto**)
+    texto = re.sub(r'\*+', '', texto)
+
     campos = {
         "tour": r"Tour:\s*(.+)",
         "fecha_texto": r"Fecha:\s*(.+)",
@@ -74,15 +77,12 @@ def parse_reserva(texto: str) -> dict | None:
     for campo, patron in campos.items():
         match = re.search(patron, texto, re.IGNORECASE)
         if match:
-            # captura el primer grupo no nulo
             valor = next((g for g in match.groups() if g is not None), "").strip()
             resultado[campo] = valor
 
-    # Necesitamos al menos tour + fecha + nombre para considerar que es una reserva
     if not all(k in resultado for k in ("tour", "fecha_texto", "nombre")):
         return None
 
-    # Parsear la fecha ("22 de Junio", "5 de enero", etc.)
     resultado["fecha_iso"] = parsear_fecha(resultado.get("fecha_texto", ""))
     resultado["texto_original"] = texto.strip()
     resultado["registrado_en"] = datetime.now().isoformat()
@@ -91,10 +91,6 @@ def parse_reserva(texto: str) -> dict | None:
 
 
 def parsear_fecha(fecha_texto: str) -> str | None:
-    """
-    Convierte '22 de Junio' → '2026-06-22'.
-    Si no puede parsear, devuelve None.
-    """
     fecha_texto = fecha_texto.strip().lower()
     match = re.search(r"(\d{1,2})\s+de\s+(\w+)(?:\s+(?:de\s+)?(\d{4}))?", fecha_texto)
     if not match:
@@ -112,7 +108,6 @@ def parsear_fecha(fecha_texto: str) -> str | None:
     hoy = datetime.now(tz)
     anio = int(anio_str) if anio_str else hoy.year
 
-    # Si la fecha ya pasó este año, asumimos el año siguiente
     try:
         fecha = datetime(anio, mes, dia)
         if not anio_str and fecha.date() < hoy.date():
@@ -185,7 +180,6 @@ async def recibir_mensaje(update: Update, context: ContextTypes.DEFAULT_TYPE):
     reserva = parse_reserva(texto)
 
     if reserva is None:
-        # No es una reserva, ignorar mensajes que no son del admin
         if update.effective_chat.id == ADMIN_CHAT_ID:
             await update.message.reply_text(
                 "❓ No reconocí el formato de reserva. Asegúrate de incluir al menos:\n"
@@ -193,7 +187,6 @@ async def recibir_mensaje(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
-    # Generar ID único simple
     reservas = cargar_reservas()
     reserva["id"] = f"R{len(reservas) + 1:04d}"
 
@@ -217,7 +210,6 @@ async def recibir_mensaje(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ─── Recordatorios ────────────────────────────────────────────────────────────
 async def enviar_recordatorios(app: Application):
-    """Se ejecuta todos los días a las 12:00. Busca reservas para mañana."""
     tz = pytz.timezone(TIMEZONE)
     manana = (datetime.now(tz) + timedelta(days=1)).strftime("%Y-%m-%d")
 
@@ -248,13 +240,11 @@ def main():
 
     app = Application.builder().token(BOT_TOKEN).build()
 
-    # Handlers
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("listar", listar))
     app.add_handler(CommandHandler("eliminar", eliminar))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, recibir_mensaje))
 
-    # Scheduler para recordatorios diarios a las 12:00
     tz = pytz.timezone(TIMEZONE)
     scheduler = AsyncIOScheduler(timezone=tz)
     scheduler.add_job(
